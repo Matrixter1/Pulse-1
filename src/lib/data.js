@@ -120,20 +120,29 @@ export async function fetchQuestion(id) {
   return data
 }
 
-export async function fetchVotesForQuestion(questionId) {
-  const { data, error } = await supabase.from('votes').select('*').eq('question_id', questionId)
+export async function fetchQuestionResults(questionId) {
+  const { data, error } = await supabase.rpc('pulse_question_results', { question_id_input: questionId })
+  if (error) throw new Error('Results are temporarily unavailable. Please try again shortly.')
+  return data
+}
+
+export async function fetchOwnVote(questionId, userId) {
+  if (!userId) return null
+  const { data, error } = await supabase.from('votes')
+    .select('spectrum_value, choice_value, ranked_values').eq('question_id', questionId).eq('user_id', userId).maybeSingle()
   if (error) throw error
   return data
 }
 
 export async function hasUserVoted(questionId, userId) {
   if (!userId) return false
-  const { data } = await supabase.from('votes').select('id').eq('question_id', questionId).eq('user_id', userId).maybeSingle()
+  const { data, error } = await supabase.from('votes').select('id').eq('question_id', questionId).eq('user_id', userId).maybeSingle()
+  if (error) throw error
   return !!data
 }
 
 export async function submitVote({ questionId, userId, type, spectrumValue, reason, choiceValue, rankedValues, isVerified }) {
-  const payload = { question_id: questionId, user_id: userId, is_verified: isVerified }
+  const payload = { question_id: questionId, user_id: userId }
   if (type === 'statement') { payload.spectrum_value = spectrumValue; payload.reason = reason || null }
   else if (type === 'choice') { payload.choice_value = choiceValue }
   else if (type === 'ranked') { payload.ranked_values = rankedValues }
@@ -143,9 +152,9 @@ export async function submitVote({ questionId, userId, type, spectrumValue, reas
 }
 
 export async function fetchTotalVoteCount() {
-  const { count, error } = await supabase.from('votes').select('*', { count: 'exact', head: true })
-  if (error) return 0
-  return count || 0
+  const { data, error } = await supabase.rpc('pulse_vote_counts')
+  if (error) throw error
+  return (data || []).reduce((total, item) => total + Number(item.total), 0)
 }
 
 export async function fetchFirstQuestionByType(type) {
@@ -208,4 +217,16 @@ export async function fetchUserUpvotedIds(userId) {
 export async function deleteSuggestion(suggestionId) {
   const { error } = await supabase.from('suggestions').delete().eq('id', suggestionId)
   if (error) throw error
+}
+
+export async function fetchNextQuestion(current, userId) {
+  const questions = await fetchQuestions()
+  let voted = new Set()
+  if (userId) {
+    const { data, error } = await supabase.from('votes').select('question_id').eq('user_id', userId)
+    if (error) throw error
+    voted = new Set((data || []).map(vote => vote.question_id))
+  }
+  const candidates = questions.filter(question => question.id !== current.id && !voted.has(question.id))
+  return candidates.find(question => question.category === current.category) || candidates[0] || null
 }

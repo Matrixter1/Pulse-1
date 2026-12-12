@@ -7,7 +7,8 @@ import Vote from './pages/Vote'
 import Results from './pages/Results'
 import Verify from './pages/Verify'
 import ResetPassword from './pages/ResetPassword'
-import Admin from './pages/Admin'
+import { lazy, Suspense } from 'react'
+const Admin = lazy(() => import('./pages/Admin'))
 import Upcoming from './pages/Upcoming'
 import Suggestions from './pages/Suggestions'
 import Profile from './pages/Profile'
@@ -25,7 +26,7 @@ export default function App() {
           <Route path="/results/:id" element={<Results />} />
           <Route path="/verify" element={<Verify />} />
           <Route path="/reset-password" element={<ResetPassword />} />
-          <Route path="/admin" element={<Admin />} />
+          <Route path="/admin" element={<Suspense fallback={<p role="status">Loading admin…</p>}><Admin /></Suspense>} />
           <Route path="/upcoming" element={<Upcoming />} />
           <Route path="/suggestions" element={<Suggestions />} />
           <Route path="/profile" element={<Profile />} />

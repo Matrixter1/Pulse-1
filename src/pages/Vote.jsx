@@ -1,3 +1,4 @@
+import { readDraft, saveDraft, clearDraft } from '../lib/drafts'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import NavBar from '../components/NavBar'
@@ -781,7 +782,7 @@ function parseBrief(raw) {
 }
 
 function getVoteLabel(type) {
-  if (type === 'choice') return 'Binary Choice'
+  if (type === 'choice') return 'Multiple Choice'
   if (type === 'ranked') return 'Ranked Priority'
   return 'Signal'
 }
@@ -809,8 +810,8 @@ function buildFeedPath(type, category) {
 
 function getStatusMeta(type, tier) {
   return [
-    'Anonymous vote',
-    tier === 'verified' ? 'Pulse verified' : 'Verification optional',
+    'Your perspective',
+    tier === 'verified' ? 'Pulse verified' : 'No verification required',
     type === 'ranked' ? 'Order defines outcome' : type === 'choice' ? 'One answer only' : 'Truth gap updates live',
   ]
 }
@@ -842,22 +843,27 @@ export default function Vote() {
   const [error, setError] = useState('')
 
   useEffect(() => {
+    let active = true
+    setError('')
+    setAlreadyVoted(false)
     async function load() {
       try {
         const q = await fetchQuestion(id)
+        if (!active) return
         setQuestion(q)
         if (user) {
           const voted = await hasUserVoted(id, user.id)
-          setAlreadyVoted(voted)
+          if (active) setAlreadyVoted(voted)
         }
       } catch {
-        setError('Question not found.')
+        if (active) setError('Unable to load this question. Please return to the feed and try again.')
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
 
     load()
+    return () => { active = false }
   }, [id, user])
 
   async function handleSubmit(voteData) {
@@ -878,6 +884,7 @@ export default function Vote() {
         isVerified: tier === 'verified',
         ...voteData,
       })
+      clearDraft(id)
       navigate(`/results/${id}`)
     } catch (err) {
       setError(err.message)
@@ -1015,7 +1022,7 @@ export default function Vote() {
             ) : (
               <>
                 {questionType === 'choice' ? (
-                  <ChoiceQuestionVote
+                  <ChoiceQuestionVote key={id}
                     question={question}
                     brief={brief}
                     options={options}
@@ -1026,7 +1033,7 @@ export default function Vote() {
                     onRequireAuth={() => setShowAuth(true)}
                   />
                 ) : questionType === 'statement' ? (
-                  <SignalQuestionVote
+                  <SignalQuestionVote key={id}
                     question={question}
                     brief={brief}
                     tier={tier}
@@ -1036,7 +1043,7 @@ export default function Vote() {
                     onRequireAuth={() => setShowAuth(true)}
                   />
                 ) : (
-                  <RankedQuestionVote
+                  <RankedQuestionVote key={id}
                     question={question}
                     brief={brief}
                     options={options}
@@ -1180,7 +1187,8 @@ function QuestionPreview({ question, tone }) {
 }
 
 function ChoiceQuestionVote({ question, brief, options, tier, canVote, submitting, onSubmit, onRequireAuth }) {
-  const [selected, setSelected] = useState(null)
+  const [selected, setSelected] = useState(() => options.includes(readDraft(question.id).choiceValue) ? readDraft(question.id).choiceValue : null)
+  useEffect(()=>{saveDraft(question.id,{choiceValue:selected})},[question.id,selected])
   const answerInsights = deriveAnswerInsights(question, brief)
   const optionDescriptions = Object.fromEntries(answerInsights.map((item) => [item.answer, item.insight]))
 
@@ -1214,6 +1222,7 @@ function ChoiceQuestionVote({ question, brief, options, tier, canVote, submittin
                 key={option}
                 type="button"
                 className={`question-option-card${isSelected ? ' is-selected' : ''}`}
+                aria-pressed={isSelected}
                 onClick={() => setSelected(isSelected ? null : option)}
                 style={{
                   color: isSelected ? 'var(--teal)' : 'inherit',
@@ -1284,7 +1293,8 @@ function ChoiceQuestionVote({ question, brief, options, tier, canVote, submittin
 }
 
 function SignalQuestionVote({ question, brief, tier, canVote, submitting, onSubmit, onRequireAuth }) {
-  const [value, setValue] = useState(50)
+  const [value, setValue] = useState(() => {const draft=readDraft(question.id).spectrumValue;return Number.isFinite(draft)?Math.max(0,Math.min(100,draft)):50})
+  useEffect(()=>{saveDraft(question.id,{spectrumValue:value})},[question.id,value])
   const [reason, setReason] = useState(null)
   const signalLabel = getSignalBucketLabel(value)
   const signalTone = getSignalPositionTone(value)
@@ -1415,7 +1425,7 @@ function RankedQuestionVote({ question, brief, options, tier, canVote, submittin
     <QuestionShell question={question} brief={brief} tier={tier}>
       <div className="question-stack">
         <div className="question-panel question-panel-compact">
-          <RankedVote options={options} onSubmit={handleSubmitRanked} submitting={submitting} canVote={canVote} />
+          <RankedVote questionId={question.id} options={options} onSubmit={handleSubmitRanked} submitting={submitting} canVote={canVote} />
 
           <div className="question-cta-wrap" style={{ marginTop: 16 }}>
             <div className="question-footnote">

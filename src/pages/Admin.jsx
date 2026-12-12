@@ -985,12 +985,12 @@ function ManageQuestions() {
     try {
       const [{ data: qs }, { data: votes }] = await Promise.all([
         supabase.from('questions').select('*').order('created_at', { ascending: false }),
-        supabase.from('votes').select('question_id'),
+        supabase.rpc('pulse_vote_counts'),
       ])
       setQuestions(qs || [])
       setCategoryOptions(mergeCategoryOptions((qs || []).map((question) => question.category)))
       const counts = {}
-      votes?.forEach(v => { counts[v.question_id] = (counts[v.question_id] || 0) + 1 })
+      votes?.forEach(v => { counts[v.question_id] = Number(v.total) })
       setVoteCounts(counts)
     } finally {
       setLoading(false)

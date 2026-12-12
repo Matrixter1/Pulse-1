@@ -30,3 +30,6 @@ yarn-error.log*
 
 # Review artifacts
 pulse-review.zip
+
+# Local release test artifacts
+.test-artifacts/

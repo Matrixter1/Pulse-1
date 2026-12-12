@@ -8,8 +8,8 @@ import {
   calcRankedResults,
   calcResults,
   fetchQuestions,
-  fetchVotesForQuestion,
 } from '../lib/data'
+import { saveDraft } from '../lib/drafts'
 import { supabase } from '../lib/supabase'
 import { CATEGORIES, CATEGORY_COLORS, QUESTION_TYPE_META } from '../constants'
 import { useAuth } from '../lib/auth'
@@ -329,6 +329,9 @@ export default function Feed() {
   const [featuredQuestion, setFeaturedQuestion] = useState(null)
   const [voteCounts, setVoteCounts] = useState({})
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [query, setQuery] = useState('')
+  const [visibleCount, setVisibleCount] = useState(6)
   const [categories, setCategories] = useState(CATEGORIES)
 
   useEffect(() => {
@@ -366,6 +369,7 @@ export default function Feed() {
 
   async function loadQuestions() {
     setLoading(true)
+    setLoadError('')
 
     let featuredData = null
 
@@ -398,53 +402,16 @@ export default function Feed() {
 
       setCategories(discoveredCategories.length > 0 ? ['All', ...discoveredCategories] : CATEGORIES)
 
-      const queue = [...data]
-      if (featuredData && !queue.find((question) => question.id === featuredData.id)) {
-        queue.unshift(featuredData)
-      }
-
-      const counts = {}
-      await Promise.all(
-        queue.map(async (question) => {
-          const votes = await fetchVotesForQuestion(question.id)
-          const type = question.type || 'statement'
-          const options = parseOptions(question.options)
-
-          if (type === 'statement') {
-            counts[question.id] = {
-              all: calcResults(votes),
-              verified: calcResults(votes.filter((vote) => vote.is_verified)),
-              type,
-            }
-            return
-          }
-
-          if (type === 'choice') {
-            counts[question.id] = {
-              all: calcChoiceResults(votes, options),
-              verified: calcChoiceResults(votes.filter((vote) => vote.is_verified), options),
-              type,
-            }
-            return
-          }
-
-          counts[question.id] = {
-            all: calcRankedResults(votes, options),
-            verified: calcRankedResults(votes.filter((vote) => vote.is_verified), options),
-            type,
-          }
-        }),
-      )
-
-      setVoteCounts(counts)
+      // The feed does not need individual votes or pre-vote results.
     } catch (error) {
-      console.error(error)
+      setLoadError('Questions could not load. Please try again.')
     } finally {
       setLoading(false)
     }
   }
 
-  function handleOpenQuestion(questionId) {
+  function handleOpenQuestion(questionId, draft) {
+    if (draft) saveDraft(questionId, draft)
     sessionStorage.setItem('feed_scroll', window.scrollY)
     navigate(`/vote/${questionId}`)
   }
@@ -476,8 +443,9 @@ export default function Feed() {
   const filteredQuestions = useMemo(
     () => allQuestions
       .filter((question) => typeMatches(question, activeType))
-      .filter((question) => categoryMatches(question, activeCategory)),
-    [activeCategory, activeType, allQuestions],
+      .filter((question) => categoryMatches(question, activeCategory))
+      .filter((question) => question.text.toLowerCase().includes(query.trim().toLowerCase())),
+    [activeCategory, activeType, allQuestions, query],
   )
 
   const orderedFilteredQuestions = useMemo(() => {
@@ -505,6 +473,8 @@ export default function Feed() {
     }, {}),
     [allQuestions, categories],
   )
+
+  useEffect(() => { setVisibleCount(6) }, [activeCategory, activeType, query])
 
   const curatorName = getCuratorName(profile, user)
   const curatorMeta = getCuratorMeta({ tier, isAdmin })
@@ -611,8 +581,8 @@ export default function Feed() {
                 <input
                   className="feed-search"
                   type="text"
-                  value=""
-                  readOnly
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
                   aria-label="Search signals"
                   placeholder="Search signals..."
                 />
@@ -627,7 +597,7 @@ export default function Feed() {
             </div>
           </header>
 
-          <main className="feed-content">
+          <main className="feed-content"><div className="release-feed-intro"><p className="release-eyebrow">Explore your perspective</p><h1>One question. Your point of view.</h1><p>Choose an answer to start a draft. Submit when you're ready.</p><div className="release-type-filters" role="group" aria-label="Question format">{[['all','All formats'],['statement','Signal'],['choice','Decide'],['ranked','Rank']].map(([value,label])=><button key={value} aria-pressed={activeType===value} onClick={()=>{const params=new URLSearchParams(searchParams);value==='all'?params.delete('type'):params.set('type',value);setSearchParams(params,{replace:true})}}>{label}</button>)}</div></div>
             <div className="feed-mobile-categories">
               {categories.map((category) => (
                 <button
@@ -641,23 +611,24 @@ export default function Feed() {
               ))}
             </div>
 
-            {loading ? (
+            {loadError ? <div className="release-notice" role="alert"><p>{loadError}</p><button className="release-secondary" onClick={loadQuestions}>Try again</button></div> : loading ? (
               <PageLoading />
             ) : (
               orderedFilteredQuestions.length === 0 ? (
                 <EmptyState message="No live questions match this lane yet." />
               ) : (
                 <section className="focus-feed-stack" ref={contentRef}>
-                  {orderedFilteredQuestions.map((question, index) => (
+                  {orderedFilteredQuestions.slice(0, visibleCount).map((question, index) => (
                     <FocusFeedQuestion
                       key={question.id}
                       question={question}
                       counts={voteCounts[question.id]}
                       isFirst={index === 0}
                       isPulseOfDay={!!featuredQuestion && question.id === featuredQuestion.id}
-                      onOpen={() => handleOpenQuestion(question.id)}
+                      onOpen={(draft) => handleOpenQuestion(question.id, draft)}
                     />
                   ))}
+                  {visibleCount < orderedFilteredQuestions.length && <button className="release-secondary release-load-more" onClick={()=>setVisibleCount(count=>count+6)}>Show more questions ({orderedFilteredQuestions.length-visibleCount} remaining)</button>}
                 </section>
               )
             )}
@@ -679,7 +650,7 @@ function FeaturedQuestionCard({ question, counts, onOpen }) {
     <section className="featured-card">
       <div className="featured-copy">
         <div className="featured-meta">
-          <span className="featured-pill">Pulse of the Day</span>
+          <span className="featured-pill">Featured question</span>
           <span className="featured-tag">{titleCase(question.category || 'General')}</span>
           <span className="featured-tag subtle">{getQuestionLabel(type)}</span>
         </div>
@@ -688,7 +659,7 @@ function FeaturedQuestionCard({ question, counts, onOpen }) {
         <p>{getQuestionSummary(question, counts)}</p>
 
         <div className="featured-actions">
-          <button type="button" className="featured-cta" onClick={onOpen}>
+          <button type="button" className="featured-cta" onClick={() => onOpen()}>
             Reveal the Signal
           </button>
           <div className="featured-telemetry">
@@ -700,7 +671,7 @@ function FeaturedQuestionCard({ question, counts, onOpen }) {
         </div>
       </div>
 
-      <button type="button" className="featured-media-shell" onClick={onOpen}>
+      <button type="button" className="featured-media-shell" onClick={() => onOpen()}>
         {mediaUrl ? (
           <QuestionMedia
             src={mediaUrl}
@@ -727,7 +698,7 @@ function FeedQuestionCard({ question, counts, onOpen }) {
 
   return (
     <article className="feed-card" style={{ '--card-accent': accent }}>
-      <button type="button" className="feed-card-button" onClick={onOpen}>
+      <button type="button" className="feed-card-button" onClick={() => onOpen()}>
         <div className="feed-card-header">
           <div className="feed-card-meta">
             <span className="feed-card-type">{getQuestionLabel(type)}</span>
@@ -782,7 +753,7 @@ function FocusFeedQuestion({ question, counts, onOpen, isFirst = false, isPulseO
         <div className="focus-feed-shell-header">
           <div className="focus-feed-shell-copy">
             <div className="focus-feed-meta">
-              {isPulseOfDay ? <span className="focus-feed-pill">Pulse of the Day</span> : null}
+              {isPulseOfDay ? <span className="focus-feed-pill">Featured question</span> : null}
               <span className="focus-feed-kicker">{titleCase(question.category || 'General')}</span>
               <span className="focus-feed-dot" aria-hidden="true">•</span>
               <span className="focus-feed-minutes">{typeMeta.label}</span>
@@ -791,13 +762,13 @@ function FocusFeedQuestion({ question, counts, onOpen, isFirst = false, isPulseO
           </div>
 
           <div className="focus-feed-shell-status">
-            <strong>{isPulseOfDay ? 'Live today' : 'Live now'}</strong>
+            <strong>{new Date(question.created_at).toLocaleDateString('en-ZA', {day:'numeric',month:'short',year:'numeric'})}</strong>
           </div>
         </div>
 
         <div className={`focus-feed-body type-${type}`}>
           <div className="focus-feed-stage">
-            <button type="button" className="focus-feed-media-shell" onClick={onOpen}>
+            <button type="button" className="focus-feed-media-shell" onClick={() => onOpen()}>
               <div className="focus-feed-media-frame">
                 {mediaUrl ? (
                   <QuestionMedia
@@ -828,7 +799,7 @@ function FocusFeedQuestion({ question, counts, onOpen, isFirst = false, isPulseO
 
             <div className={`focus-answer-grid type-${type}`}>
               {previewAnswers.map((answer, index) => (
-                <div key={answer} className="focus-answer-card">
+                <button type="button" key={answer} className="focus-answer-card" onClick={()=>onOpen(type==='choice'?{choiceValue:answer}:type==='statement'?{spectrumValue:[15,50,85][index]}:undefined)} aria-label={type==='ranked'?'Rank the options': 'Start with '+answer}>
                   <span className="focus-answer-badge">
                     {type === 'statement' ? answer.charAt(0) : type === 'ranked' ? index + 1 : String.fromCharCode(65 + index)}
                   </span>
@@ -838,19 +809,19 @@ function FocusFeedQuestion({ question, counts, onOpen, isFirst = false, isPulseO
                       {answerInsights[answer] || deriveOptionInsight(answer, type)}
                     </span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
 
             <div className="focus-feed-footer">
               <div className="focus-feed-signals">
-                <span>Anonymous voting</span>
+                <span>Your perspective</span>
                 <span className="focus-feed-footer-dot" aria-hidden="true">•</span>
-                <span>Community signal hidden until vote</span>
+                <span>Draft first · submit when ready</span>
               </div>
               <div className="focus-feed-actions">
-                <button type="button" className="focus-feed-cta" onClick={onOpen}>
-                  {type === 'ranked' ? 'Open ranking' : 'Open signal'}
+                <button type="button" className="focus-feed-cta" onClick={() => onOpen()}>
+                  {type === 'ranked' ? 'Rank the options' : type === 'choice' ? 'Choose an answer' : 'Place your view'}
                 </button>
               </div>
             </div>

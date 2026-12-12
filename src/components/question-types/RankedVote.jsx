@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react'
+import { readDraft, saveDraft } from '../../lib/drafts'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../ui'
 
 const RANK_COLORS = ['#C9A84C', '#9B6FD8', '#4C8EC9', '#4CC9A8', '#7A7896']
 
-export default function RankedVote({ options = [], onSubmit, submitting, canVote }) {
-  const [items, setItems] = useState([...options])
+export default function RankedVote({ questionId, options = [], onSubmit, submitting, canVote }) {
+  const [items, setItems] = useState(() => {const saved=readDraft(questionId).rankedValues;return Array.isArray(saved)&&saved.length===options.length&&new Set(saved).size===options.length&&saved.every(item=>options.includes(item))?saved:[...options]})
+  useEffect(()=>{if(questionId)saveDraft(questionId,{rankedValues:items})},[questionId,items])
   const dragIndex = useRef(null)
   const dragOverIndex = useRef(null)
   const touchDrag = useRef(null)
@@ -43,7 +45,7 @@ export default function RankedVote({ options = [], onSubmit, submitting, canVote
   }
 
   function handlePointerDown(e, index) {
-    if (e.pointerType === 'mouse') return
+    if (e.pointerType === 'mouse' || e.target.closest('button')) return
 
     touchDrag.current = { from: index, over: index, pointerId: e.pointerId }
     dragIndex.current = index
@@ -168,6 +170,7 @@ export default function RankedVote({ options = [], onSubmit, submitting, canVote
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <button
                   type="button"
+                  aria-label={`Move ${item} up`}
                   onClick={() => moveItem(index, -1)}
                   disabled={index === 0}
                   style={arrowButtonStyle(index === 0)}
@@ -176,6 +179,7 @@ export default function RankedVote({ options = [], onSubmit, submitting, canVote
                 </button>
                 <button
                   type="button"
+                  aria-label={`Move ${item} down`}
                   onClick={() => moveItem(index, 1)}
                   disabled={index === items.length - 1}
                   style={arrowButtonStyle(index === items.length - 1)}
@@ -222,8 +226,8 @@ export default function RankedVote({ options = [], onSubmit, submitting, canVote
 
 function arrowButtonStyle(disabled) {
   return {
-    width: 28,
-    height: 24,
+    width: 44,
+    height: 44,
     borderRadius: 999,
     border: '1px solid rgba(255,255,255,0.08)',
     background: 'rgba(255,255,255,0.02)',
